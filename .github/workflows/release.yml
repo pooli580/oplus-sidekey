@@ -1,0 +1,69 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: 读取版本
+        id: meta
+        run: |
+          VER="$(grep '^version=' module.prop | cut -d= -f2)"
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+
+      - name: 校验标签与 module.prop 一致
+        run: |
+          if [ "${{ steps.meta.outputs.version }}" != "${GITHUB_REF_NAME}" ]; then
+            echo "::error::module.prop 是 ${{ steps.meta.outputs.version }}，标签是 ${GITHUB_REF_NAME}"
+            exit 1
+          fi
+
+      - name: 校验预编译产物
+        run: |
+          test -s module.prop        || { echo "::error::缺少 module.prop"; exit 1; }
+          test -s customize.sh       || { echo "::error::缺少 customize.sh"; exit 1; }
+          test -s bin/sidekey.jar    || { echo "::error::缺少 bin/sidekey.jar"; exit 1; }
+          test -s bin/doer.jar       || { echo "::error::缺少 bin/doer.jar"; exit 1; }
+          test -x bin/sidekey        || chmod +x bin/sidekey
+          echo "产物齐全"
+
+      - name: 校验 shell 语法
+        run: |
+          fail=0
+          for f in $(git ls-files '*.sh') bin/sidekey; do
+            printf '  bash -n %s\n' "$f"
+            bash -n "$f" || fail=1
+          done
+          exit $fail
+
+      - name: 打包模块
+        run: |
+          OUT="sidekey-${{ steps.meta.outputs.version }}.zip"
+          # 白名单打包：模块根目录只放运行期真正需要的文件，src/、build.ps1、
+          #  workflows 都不进 zip
+          zip -r "$OUT" \
+            module.prop customize.sh service.sh action.sh uninstall.sh \
+            config.conf bin README.md LICENSE
+          echo "---- 包内清单 ----"
+          unzip -l "$OUT"
+          echo "OUT=$OUT" >> "$GITHUB_ENV"
+
+      - name: 发布 Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "$OUT" \
+            --title "$GITHUB_REF_NAME" \
+            --generate-notes \
+            --verify-tag
+          echo "发布完成：$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$GITHUB_REF_NAME"
