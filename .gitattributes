@@ -1,0 +1,17 @@
+# 所有文本按 LF 存储 —— sh 脚本带 CRLF 在 Android 上会报
+# "$'\r': command not found"，模块直接起不来
+* text=auto eol=lf
+
+*.sh      text eol=lf
+*.conf    text eol=lf
+*.md      text eol=lf
+*.prop    text eol=lf
+*.java    text eol=lf
+*.ps1     text eol=lf
+*.c       text eol=lf
+
+# 二进制不转换
+*.jar     binary
+*.png     binary
+*.dex     binary
+*.zip     binary

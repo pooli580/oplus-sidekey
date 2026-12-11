@@ -1,0 +1,6 @@
+id=sidekey
+name=OPlus SideKey
+version=v1.1.0
+versionCode=10100
+author=lkwang
+description=一加/OPPO 侧键三手势：单击唤起小布记忆胶囊、双击相机、长按切换勿扰。输入层直读 evdev，不 hook 框架、不依赖系统侧键开关。

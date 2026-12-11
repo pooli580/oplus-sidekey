@@ -1,0 +1,113 @@
+#!/system/bin/sh
+# sidekey — 控制脚本
+# 用法：su -c 'sh /data/adb/modules/sidekey/bin/sidekey <cmd>'
+#   status            查看状态
+#   start / stop      启停守护
+#   restart           重启守护
+#   reload            让守护尽快重读配置（改 mtime）
+#   log [N]           看日志尾部，默认 30 行
+#   test single|double|long   直接执行对应动作（不用按键）
+#   config            打印当前配置
+#   edit              用 vi 打开配置
+
+MODDIR=${MODDIR:-/data/adb/modules/sidekey}
+DATA=${DATA_DIR:-/data/adb/sidekey}
+CONF=$DATA/config.conf
+LOG=$DATA/sidekey.log
+DAEMON=$MODDIR/bin/daemon.sh
+WATCHDOG=$MODDIR/bin/watchdog.sh
+
+pidof_daemon() { pgrep -f "bin/daemon.sh" 2>/dev/null | head -1; }
+pidof_watchdog() { pgrep -f "bin/watchdog.sh" 2>/dev/null | head -1; }
+
+load_conf() {
+    if [ -f "$CONF" ]; then
+        . "$CONF"
+    else
+        echo "缺少配置文件 $CONF"
+        exit 1
+    fi
+}
+
+case "$1" in
+status)
+    d=$(pidof_daemon); w=$(pidof_watchdog)
+    echo "sidekeyd : ${d:-STOPPED}"
+    echo "watchdog : ${w:-STOPPED}"
+    [ -f "$DATA/.state" ] && echo "state    : $(cat "$DATA/.state")"
+    [ -f "$LOG" ] && echo "log      : $(wc -l < "$LOG") 行, $(wc -c < "$LOG") 字节"
+    exit 0
+    ;;
+start)
+    if [ -n "$(pidof_daemon)" ]; then
+        echo "已在运行 pid=$(pidof_daemon)"
+        exit 0
+    fi
+    setsid sh "$DAEMON" >> "$DATA/sidekeyd.out" 2>&1 &
+    sleep 1
+    echo "started pid=$(pidof_daemon)"
+    ;;
+stop)
+    pkill -f "bin/watchdog.sh" 2>/dev/null
+    pkill -f "bin/daemon.sh" 2>/dev/null
+    rm -f "$DATA/.sidekeyd.lock" "$DATA/ev.fifo"
+    echo "stopped"
+    ;;
+restart)
+    pkill -f "bin/watchdog.sh" 2>/dev/null
+    pkill -f "bin/daemon.sh" 2>/dev/null
+    rm -f "$DATA/.sidekeyd.lock" "$DATA/ev.fifo"
+    sleep 1
+    setsid sh "$WATCHDOG" >> "$DATA/watchdog.log" 2>&1 &
+    sleep 1
+    setsid sh "$DAEMON" >> "$DATA/sidekeyd.out" 2>&1 &
+    sleep 1
+    echo "restarted sidekeyd=$(pidof_daemon) watchdog=$(pidof_watchdog)"
+    ;;
+reload)
+    touch "$CONF"
+    echo "已触发重载（守护每 20 个事件或 2 秒内检查）"
+    ;;
+log)
+    n=${2:-30}
+    [ -f "$LOG" ] && tail -n "$n" "$LOG" || echo "(无日志)"
+    ;;
+test)
+    load_conf
+    case "$2" in
+    single) a=$SINGLE_ACTION ;;
+    double) a=$DOUBLE_ACTION ;;
+    long)   a=$LONG_ACTION ;;
+    *) echo "用法: sidekey test single|double|long"; exit 1 ;;
+    esac
+    echo "执行 $2 -> $a"
+    case "$a" in
+        shell:*)     sh -c "${a#shell:}" ;;
+        app:*)       monkey -p "${a#app:}" -c android.intent.category.LAUNCHER 1 ;;
+        keyevent:*)  input keyevent "${a#keyevent:}" ;;
+        screenshot)  screencap -p "$DATA/screenshots/manual_$(date +%s).png" && echo "已保存" ;;
+        camera)      am start -a android.media.action.STILL_IMAGE_CAMERA ;;
+        home)        input keyevent 3 ;;
+        back)        input keyevent 4 ;;
+        recents)     input keyevent 187 ;;
+        assistant)   input keyevent 219 ;;
+        volume_up)   input keyevent 24 ;;
+        volume_down) input keyevent 25 ;;
+        none)        echo "(配置为 none，不执行)" ;;
+        *)           sh -c "$a" ;;
+    esac
+    ;;
+config)
+    if [ -f "$CONF" ]; then
+        grep -v '^\s*#' "$CONF" | grep -v '^\s*$'
+    else
+        echo "缺少 $CONF"
+    fi
+    ;;
+edit)
+    ${EDITOR:-vi} "$CONF"
+    ;;
+*)
+    sed -n '2,15p' "$0"
+    ;;
+esac
